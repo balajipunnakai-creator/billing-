@@ -90,6 +90,7 @@ function home(){
  <div class="c">${D.Invoices.filter(i=>isv(i,im).n>0).slice(-20).reverse().map(i=>`<div class="it r" onclick="openB('${e(i.no)}')"><div>${e(i.no)} · ${e(i.cust)}<div class="m">${e(i.date)} · ${R(isv(i,im).total)}</div></div><span class="m">Open</span></div>`).join('')||'<div class="m">No bills yet. Tap New bill.</div>'}</div>`}
 /* ITEMS */
 function items(){return `<div class="r"><h1>Items</h1><div style="display:flex;gap:8px"><button class="b s" onclick="impOpen()">Import</button><button class="b" onclick="editP()">Add item</button></div></div>
+ <button class="b s" style="width:100%;margin:6px 0" onclick="guard(zeroOpen)">Set all opening stock to zero</button>
  <input id="iq" placeholder="Search by part number or any name" value="${e(iq)}" oninput="iq=this.value;il()"><div id="il"></div>`}
 const fp=q=>{const tk=String(q).toLowerCase().split(/\s+/).map(nz).filter(Boolean);return tk.length?D.Products.filter(p=>{const h=nz([p.name,p.part,p.brand,p.group,p.alt].join(' '));return tk.every(x=>h.includes(x))}):D.Products};
 const loc=p=>[p.rack&&'Rack '+p.rack,p.cupboard&&'Cupboard '+p.cupboard,p.box&&'Box '+p.box].filter(Boolean).join(' · ');
@@ -242,6 +243,23 @@ function saveP2(){busy(async()=>{if(!pc2.length)throw new Error('Add items first
  await recv(pc2,spl);pc2=[];pbt='';pic='';await load();go('buy')})}
 function openP0(id){const x=D.Purchases.find(v=>v.id==id);$('#dlg').innerHTML=`<h2>${e(x.supplier)}</h2>${x.adj=='1'?'<div class="m">Adjustment record: the stock was already in the shop, so stock was not changed.</div>':''}<div class="m">${e(x.bill)} · ${e(x.date)} · ${R(x.total)}${+x.round?' (round off '+R(x.round)+')':''}</div>${D.PurchaseItems.filter(i=>i.pid==id).map(i=>`<div class="it">${e(i.name)} · ${e(i.qty)} x ${+(+i.cost).toFixed(4)} = ${R(i.amount)}</div>`).join('')}${x.file?`<a class="b s" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="${e(x.file)}" target="_blank">Open supplier bill</a>`:''}<button class="b" style="width:100%;margin-top:12px" onclick="editPur('${id}')">Edit quantity / price</button><div class="g" style="margin-top:8px"><button class="b s" style="color:var(--bad)" onclick="delPur('${id}')">Delete</button><button class="b s" onclick="dlg.close()">Close</button></div>`;$('#dlg').showModal()}
 let HL=[],H0=0;
+
+/* ZERO OPENING STOCK: stock becomes (purchases counted - sold), so only purchase entries make stock */
+function zeroOpen(){const L=zoCalc();let ch=L.filter(x=>x.ns!=x.os).length,neg=L.filter(x=>x.ns<0).length;
+ $('#dlg').innerHTML=`<h2>Set all opening stock to zero?</h2><div class="m">Every item's stock will become: bought in purchase entries minus sold. Typed opening stock is removed, so stock then comes only from purchase entries.</div>
+ <div class="c" style="margin:8px 0"><div>${ch} of ${L.length} items will change</div>${neg?`<div class="dn">${neg} items will show a minus stock (sold more than the purchases entered).</div>`:''}</div>
+ <div class="m">This cannot be undone with one tap. Make sure the purchase entries are complete first.</div>
+ <div class="r" style="margin-top:10px"><button class="b s" onclick="dlg.close()">Cancel</button><button class="b" id="zob" onclick="zeroGo()">Yes, set to zero</button></div>`;if(!dlg.open)dlg.showModal()}
+function zoCalc(){const cnt=x=>!(x.q.adj=='1'||x.i.rec=='1');
+ return D.Products.map(p=>{const m=o=>o.prod?o.prod==p.id:(o.name==p.name&&o.part==p.part);
+  const pq=D.PurchaseItems.filter(m).map(i=>({i,q:D.Purchases.find(v=>v.id==i.pid)})).filter(x=>x.q&&cnt(x)).reduce((a,x)=>a+(+x.i.qty||0),0),
+  sold=D.InvoiceItems.filter(m).reduce((a,x)=>a+(+x.qty||0),0);
+  return {r:p._r,os:+p.stock||0,ns:Math.round((pq-sold)*1000)/1000}})}
+async function zeroGo(){const b=$('#zob');b.disabled=true;b.textContent='Working...';
+ try{await load();const L=zoCalc().filter(x=>x.ns!=x.os),ud=L.map(x=>({range:'Products!I'+x.r,values:[[x.ns]]}));
+  for(let i=0;i<ud.length;i+=200)await api(SH+sid+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'RAW',data:ud.slice(i,i+200)})});
+  await load();dlg.close();go('items');alert(L.length+' items updated. Opening stock is now zero.')}
+ catch(err){b.disabled=false;b.textContent='Yes, set to zero';alert('Failed: '+err.message)}}
 function ihist0(id){const p=D.Products.find(x=>x.id==id);if(!p)return;const m=o=>o.prod?o.prod==id:(o.name==p.name&&o.part==p.part);
  HL=D.PurchaseItems.filter(m).map(i=>({i,q:D.Purchases.find(v=>v.id==i.pid)})).filter(x=>x.q).sort((a,b)=>String(b.q.date).localeCompare(String(a.q.date)));
  const cnt=x=>!(x.q.adj=='1'||x.i.rec=='1'),sold=D.InvoiceItems.filter(m).reduce((a,x)=>a+(+x.qty||0),0),pq=HL.reduce((a,x)=>a+(cnt(x)?+x.i.qty||0:0),0);
