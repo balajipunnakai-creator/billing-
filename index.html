@@ -90,7 +90,7 @@ function home(){
  <div class="c">${D.Invoices.filter(i=>isv(i,im).n>0).slice(-20).reverse().map(i=>`<div class="it r" onclick="openB('${e(i.no)}')"><div>${e(i.no)} · ${e(i.cust)}<div class="m">${e(i.date)} · ${R(isv(i,im).total)}</div></div><span class="m">Open</span></div>`).join('')||'<div class="m">No bills yet. Tap New bill.</div>'}</div>`}
 /* ITEMS */
 function items(){return `<div class="r"><h1>Items</h1><div style="display:flex;gap:8px"><button class="b s" onclick="impOpen()">Import</button><button class="b" onclick="editP()">Add item</button></div></div>
- <button class="b s" style="width:100%;margin:6px 0" onclick="guard(zeroOpen)">Set all opening stock to zero</button>
+ <button class="b s" style="width:100%;margin:6px 0" onclick="guard(zeroOpen)">Set opening stock to zero</button>
  <input id="iq" placeholder="Search by part number or any name" value="${e(iq)}" oninput="iq=this.value;il()"><div id="il"></div>`}
 const fp=q=>{const tk=String(q).toLowerCase().split(/\s+/).map(nz).filter(Boolean);return tk.length?D.Products.filter(p=>{const h=nz([p.name,p.part,p.brand,p.group,p.alt].join(' '));return tk.every(x=>h.includes(x))}):D.Products};
 const loc=p=>[p.rack&&'Rack '+p.rack,p.cupboard&&'Cupboard '+p.cupboard,p.box&&'Box '+p.box].filter(Boolean).join(' · ');
@@ -244,22 +244,39 @@ function saveP2(){busy(async()=>{if(!pc2.length)throw new Error('Add items first
 function openP0(id){const x=D.Purchases.find(v=>v.id==id);$('#dlg').innerHTML=`<h2>${e(x.supplier)}</h2>${x.adj=='1'?'<div class="m">Adjustment record: the stock was already in the shop, so stock was not changed.</div>':''}<div class="m">${e(x.bill)} · ${e(x.date)} · ${R(x.total)}${+x.round?' (round off '+R(x.round)+')':''}</div>${D.PurchaseItems.filter(i=>i.pid==id).map(i=>`<div class="it">${e(i.name)} · ${e(i.qty)} x ${+(+i.cost).toFixed(4)} = ${R(i.amount)}</div>`).join('')}${x.file?`<a class="b s" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="${e(x.file)}" target="_blank">Open supplier bill</a>`:''}<button class="b" style="width:100%;margin-top:12px" onclick="editPur('${id}')">Edit quantity / price</button><div class="g" style="margin-top:8px"><button class="b s" style="color:var(--bad)" onclick="delPur('${id}')">Delete</button><button class="b s" onclick="dlg.close()">Close</button></div>`;$('#dlg').showModal()}
 let HL=[],H0=0;
 
-/* ZERO OPENING STOCK: stock becomes (purchases counted - sold), so only purchase entries make stock */
-function zeroOpen(){const L=zoCalc();let ch=L.filter(x=>x.ns!=x.os).length,neg=L.filter(x=>x.ns<0).length;
- $('#dlg').innerHTML=`<h2>Set all opening stock to zero?</h2><div class="m">Every item's stock will become: bought in purchase entries minus sold. Typed opening stock is removed, so stock then comes only from purchase entries.</div>
- <div class="c" style="margin:8px 0"><div>${ch} of ${L.length} items will change</div>${neg?`<div class="dn">${neg} items will show a minus stock (sold more than the purchases entered).</div>`:''}</div>
- <div class="m">This cannot be undone with one tap. Make sure the purchase entries are complete first.</div>
- <div class="r" style="margin-top:10px"><button class="b s" onclick="dlg.close()">Cancel</button><button class="b" id="zob" onclick="zeroGo()">Yes, set to zero</button></div>`;if(!dlg.open)dlg.showModal()}
-function zoCalc(){const cnt=x=>!(x.q.adj=='1'||x.i.rec=='1');
- return D.Products.map(p=>{const m=o=>o.prod?o.prod==p.id:(o.name==p.name&&o.part==p.part);
-  const pq=D.PurchaseItems.filter(m).map(i=>({i,q:D.Purchases.find(v=>v.id==i.pid)})).filter(x=>x.q&&cnt(x)).reduce((a,x)=>a+(+x.i.qty||0),0),
-  sold=D.InvoiceItems.filter(m).reduce((a,x)=>a+(+x.qty||0),0);
+/* ZERO OPENING STOCK: stock becomes (purchases counted - sold). Pick bills/supplier, or all items */
+let ZS=new Set(),ZALL=false,ZSUP='';
+const zoCnt=x=>!(x.q&&x.q.adj=='1'||x.i.rec=='1');
+function zoMatch(p,o){return o.prod?o.prod==p.id:(o.name==p.name&&o.part==p.part)}
+function zoIds(){const ids=new Set();if(ZALL){D.Products.forEach(p=>ids.add(p.id));return ids}
+ D.PurchaseItems.forEach(i=>{if(!ZS.has(i.pid)||i.rec=='1')return;const q=D.Purchases.find(v=>v.id==i.pid);if(!q||q.adj=='1')return;
+  const p=i.prod?D.Products.find(x=>x.id==i.prod):D.Products.find(x=>x.name==i.name&&x.part==i.part);if(p)ids.add(p.id)});return ids}
+function zoCalc(){const ids=zoIds();return D.Products.filter(p=>ids.has(p.id)).map(p=>{
+  const pq=D.PurchaseItems.filter(o=>zoMatch(p,o)).map(i=>({i,q:D.Purchases.find(v=>v.id==i.pid)})).filter(x=>x.q&&zoCnt(x)).reduce((a,x)=>a+(+x.i.qty||0),0),
+  sold=D.InvoiceItems.filter(o=>zoMatch(p,o)).reduce((a,x)=>a+(+x.qty||0),0);
   return {r:p._r,os:+p.stock||0,ns:Math.round((pq-sold)*1000)/1000}})}
+function zeroOpen(){ZS=new Set();ZALL=false;ZSUP='';zoDraw();if(!dlg.open)dlg.showModal()}
+function zoSups(){return [...new Set(D.Purchases.map(v=>v.supplier||'').filter(Boolean))].sort()}
+function zoShown(){return D.Purchases.filter(v=>v.adj!='1'&&(!ZSUP||v.supplier==ZSUP)).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+function zoDraw(){const L=zoShown(),n=D.PurchaseItems.reduce((m,i)=>(m[i.pid]=(m[i.pid]||0)+1,m),{});
+ $('#dlg').innerHTML=`<h2>Set opening stock to zero</h2><div class="m">Stock becomes: bought in purchase entries minus sold. Pick the bills, or all items.</div>
+ <label class="r" style="justify-content:flex-start;gap:8px;margin:8px 0"><input type="checkbox" ${ZALL?'checked':''} onchange="ZALL=this.checked;zoDraw()" style="width:auto"> <b>All items (whole stock)</b></label>
+ <div id="zob2" style="${ZALL?'opacity:.4;pointer-events:none':''}">
+ <select onchange="ZSUP=this.value;zoDraw()"><option value="">All suppliers</option>${zoSups().map(x=>`<option ${x==ZSUP?'selected':''}>${e(x)}</option>`).join('')}</select>
+ <div style="display:flex;gap:8px;margin:6px 0"><button class="b s" onclick="zoPickShown(1)">Select all shown</button><button class="b s" onclick="zoPickShown(0)">Clear</button></div>
+ <div style="max-height:40vh;overflow:auto">${L.map(v=>`<label class="it r" style="justify-content:flex-start;gap:8px"><input type="checkbox" ${ZS.has(v.id)?'checked':''} onchange="zoTog('${v.id}',this.checked)" style="width:auto"><div>${e(v.supplier)} · ${e(v.bill)}<div class="m">${e(v.date)} · ${n[v.id]||0} items</div></div></label>`).join('')||'<div class="m">No purchases yet.</div>'}</div></div>
+ <div class="c" style="margin:8px 0" id="zosum"></div>
+ <div class="r"><button class="b s" onclick="dlg.close()">Cancel</button><button class="b" id="zob" onclick="zeroGo()">Set to zero</button></div>`;zoSum()}
+function zoTog(id,on){on?ZS.add(id):ZS.delete(id);zoSum()}
+function zoPickShown(on){zoShown().forEach(v=>on?ZS.add(v.id):ZS.delete(v.id));zoDraw()}
+function zoSum(){const L=zoCalc(),ch=L.filter(x=>x.ns!=x.os).length,neg=L.filter(x=>x.ns<0).length,el=$('#zosum');if(!el)return;
+ el.innerHTML=`<div>${L.length} items selected, ${ch} will change</div>${neg?`<div class="dn">${neg} items will show minus stock (sold more than purchases entered).</div>`:''}`;
+ const b=$('#zob');if(b)b.disabled=!L.length}
 async function zeroGo(){const b=$('#zob');b.disabled=true;b.textContent='Working...';
  try{await load();const L=zoCalc().filter(x=>x.ns!=x.os),ud=L.map(x=>({range:'Products!I'+x.r,values:[[x.ns]]}));
   for(let i=0;i<ud.length;i+=200)await api(SH+sid+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'RAW',data:ud.slice(i,i+200)})});
   await load();dlg.close();go('items');alert(L.length+' items updated. Opening stock is now zero.')}
- catch(err){b.disabled=false;b.textContent='Yes, set to zero';alert('Failed: '+err.message)}}
+ catch(err){b.disabled=false;b.textContent='Set to zero';alert('Failed: '+err.message)}}
 function ihist0(id){const p=D.Products.find(x=>x.id==id);if(!p)return;const m=o=>o.prod?o.prod==id:(o.name==p.name&&o.part==p.part);
  HL=D.PurchaseItems.filter(m).map(i=>({i,q:D.Purchases.find(v=>v.id==i.pid)})).filter(x=>x.q).sort((a,b)=>String(b.q.date).localeCompare(String(a.q.date)));
  const cnt=x=>!(x.q.adj=='1'||x.i.rec=='1'),sold=D.InvoiceItems.filter(m).reduce((a,x)=>a+(+x.qty||0),0),pq=HL.reduce((a,x)=>a+(cnt(x)?+x.i.qty||0:0),0);
@@ -288,14 +305,15 @@ let EP=null;
 function epSync(){if(!EP)return;EP.rows.forEach((r,k)=>{const q=$('#eq'+k),c=$('#ec'+k),g=$('#eg'+k);if(q){r.qty=+q.value;r.cost=+c.value;r.gst=+g.value}})}
 function editPur(id){const x=D.Purchases.find(v=>v.id==id);EP={id,rows:D.PurchaseItems.filter(i=>i.pid==id).map(i=>({r:i._r,name:i.name,part:i.part,qty:+i.qty||0,cost:+i.cost||0,gst:+i.gst||0,prod:i.prod||'',rec:i.rec||'',amount:+i.amount,oq:+i.qty||0,oc:+i.cost||0,og:+i.gst||0,del:false,nw:false}))};epDraw()}
 function epDraw(){const x=D.Purchases.find(v=>v.id==EP.id);const hasInc=EP.rows.some(r=>!r.del&&r.name=='Incidental charges');
- $('#dlg').innerHTML=`<h2>Edit ${e(x.supplier)} · ${e(x.bill)}</h2><div class="m">${x.adj=='1'?'Adjustment record: stock will NOT change.':'Changing qty, adding or removing an item also changes the stock of that item.'} Round off is reset to 0.</div>`
+ $('#dlg').innerHTML=`<h2>Edit ${e(x.supplier)} · ${e(x.bill)}</h2><div class="m">${x.adj=='1'?'Adjustment record: stock will NOT change.':'Changing qty, adding or removing an item also changes the stock of that item.'} </div>`
  +EP.rows.map((r,k)=>r.del?'':`<div class="it"><div class="r"><div><b>${e(r.name)}</b> <span class="m">${e(r.part)}${r.nw?' · new':''}</span></div><button class="b s" onclick="epSync();EP.rows[${k}].del=true;${r.nw?`EP.rows.splice(${k},1);`:''}epDraw()">✕</button></div><div class="g3"><div><label>Qty</label><input id="eq${k}" type="number" step="any" value="${r.qty}"></div><div><label>Cost</label><input id="ec${k}" type="number" step="any" value="${+(+r.cost).toFixed(4)}"></div><div><label>GST %</label><input id="eg${k}" type="number" step="any" value="${r.gst}"></div></div></div>`).join('')
+ +`<div class="g"><div><label>Round off (+ or -)</label><input id="epro" type="number" step="any" value="${+(+x.round||0).toFixed(2)}"></div><div><label>Or bill total as printed</label><input id="epbt" type="number" step="any" placeholder="example 4800"></div></div><div class="m">If you type the printed bill total, the round off is worked out from it.</div>`
  +`<label>Add another item to this bill</label><input id="epq" oninput="epRes()" placeholder="part number, brand or name"><div id="epr"></div>`
  +(hasInc?'':`<button class="b s" style="width:100%;margin:8px 0" onclick="epSync();EP.rows.push({name:'Incidental charges',part:'',qty:1,cost:0,gst:18,prod:'',rec:'1',nw:true,del:false});epDraw()">Add incidental / other charges</button>`)
  +`<div class="g" style="margin-top:12px"><button class="b s" onclick="openP('${EP.id}')">Cancel</button><button class="b" onclick="savePur('${EP.id}')">Save changes</button></div>`;$('#dlg').showModal()}
 function epRes(){const v=$('#epq').value,l=v?fp(v).slice(0,6):[];$('#epr').innerHTML=l.map(p=>`<div class="it r" onclick="epAdd('${p.id}')"><div style="flex:1">${e(p.name)}<div class="m">${e(p.brand)} ${e(p.part)}</div></div><div class="m">Stock ${e(p.stock)}</div></div>`).join('')}
 function epAdd(pid){epSync();const p=D.Products.find(z=>z.id==pid),x=D.Purchases.find(v=>v.id==EP.id);if(!p)return;EP.rows.push({name:p.name,part:p.part,qty:1,cost:+p.cost||0,gst:supType(x.supplier)=='N'?0:(+p.gst||0),prod:p.id,rec:x.adj=='1'?'1':'',nw:true,del:false});epDraw()}
-function savePur(id){busy(async()=>{epSync();await load();const x=D.Purchases.find(v=>v.id==id),ud=[],dl={},cs={},cl=[],nr=[];let sub=0,gst=0;const cnt=r=>x.adj!='1'&&r.rec!='1';
+function savePur(id){const ROV=($('#epro')||{}).value,BTV=($('#epbt')||{}).value;busy(async()=>{epSync();await load();const x=D.Purchases.find(v=>v.id==id),ud=[],dl={},cs={},cl=[],nr=[];let sub=0,gst=0;const cnt=r=>x.adj!='1'&&r.rec!='1';
  EP.rows.forEach(r=>{if(!(r.qty>=0)||!(r.cost>=0)||!(r.gst>=0))throw new Error('Check the numbers in '+r.name);
   if(r.nw){if(r.del)return;const am=r2(r.qty*r.cost);sub+=am;gst+=r2(am*r.gst/200)*2;nr.push([id,r.name,r.part,r.qty,+(+r.cost).toFixed(4),r.gst,am.toFixed(2),r.prod||'',r.rec||'']);
    if(cnt(r)&&r.prod){const p=D.Products.find(z=>z.id==r.prod);if(p){dl[p._r]=(dl[p._r]||0)+r.qty;if(r.cost>0)cs[p._r]=r.cost}}return}
@@ -304,8 +322,8 @@ function savePur(id){busy(async()=>{epSync();await load();const x=D.Purchases.fi
   const ch=r.qty!=r.oq||Math.abs(r.cost-r.oc)>1e-9||r.gst!=r.og,am=ch?r2(r.qty*r.cost):+i.amount;sub+=am;gst+=r2(am*r.gst/200)*2;
   if(ch){ud.push({range:`PurchaseItems!A${i._r}:I${i._r}`,values:[[i.pid,i.name,i.part,r.qty,+(+r.cost).toFixed(4),r.gst,am.toFixed(2),i.prod||'',i.rec||'']]});
    if(p){if(cnt(r)&&r.qty!=r.oq)dl[p._r]=(dl[p._r]||0)+(r.qty-r.oq);if(cnt(r)&&Math.abs(r.cost-r.oc)>1e-9)cs[p._r]=r.cost}}});
- sub=r2(sub);gst=r2(gst);
- ud.push({range:`Purchases!A${x._r}:J${x._r}`,values:[[x.id,x.date,x.supplier,x.bill,sub.toFixed(2),gst.toFixed(2),r2(sub+gst).toFixed(2),'0',x.file||'',x.adj||'']]});
+ sub=r2(sub);gst=r2(gst);const rdv=(BTV!==''&&BTV!=null)?r2(+BTV-(sub+gst)):r2(+ROV||0);
+ ud.push({range:`Purchases!A${x._r}:J${x._r}`,values:[[x.id,x.date,x.supplier,x.bill,sub.toFixed(2),gst.toFixed(2),r2(sub+gst+rdv).toFixed(2),String(rdv),x.file||'',x.adj||'']]});
  Object.keys(dl).forEach(rw=>{if(dl[rw])ud.push({range:'Products!I'+rw,values:[[(+D.Products.find(p=>p._r==rw).stock||0)+dl[rw]]]})});
  Object.keys(cs).forEach(rw=>ud.push({range:'Products!G'+rw,values:[[+(+cs[rw]).toFixed(4)]]}));
  await api(SH+sid+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'RAW',data:ud})});
